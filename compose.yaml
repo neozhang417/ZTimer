@@ -1,0 +1,85 @@
+name: ztimer
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: bitstorm-svr-go
+      MYSQL_USER: ztimer
+      MYSQL_PASSWORD: ${ZTIMER_MYSQL_PASSWORD:-ztimer-dev-mysql}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./sql/ztimer.sql:/docker-entrypoint-initdb.d/ztimer.sql:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$$MYSQL_PASSWORD" mysql -h127.0.0.1 -u"$$MYSQL_USER" "$$MYSQL_DATABASE"
+          -e 'SELECT 1 FROM ztimer LIMIT 1; SELECT 1 FROM timer_task LIMIT 1'
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 15s
+
+  redis:
+    image: docker.m.daocloud.io/library/redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${ZTIMER_REDIS_PASSWORD:-ztimer-dev-redis}
+    command: ["redis-server", "--requirepass", "${ZTIMER_REDIS_PASSWORD:-ztimer-dev-redis}", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  etcd:
+    image: quay.m.daocloud.io/coreos/etcd:v3.5.5
+    restart: unless-stopped
+    command:
+      - etcd
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd:2379
+    volumes:
+      - etcd-data:/etcd-data
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ztimer:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      etcd:
+        condition: service_healthy
+    environment:
+      ZTIMER_MYSQL_ADDR: mysql:3306
+      ZTIMER_MYSQL_USER: ztimer
+      ZTIMER_MYSQL_PASSWORD: ${ZTIMER_MYSQL_PASSWORD:-ztimer-dev-mysql}
+      ZTIMER_REDIS_ADDR: redis:6379
+      ZTIMER_REDIS_PASSWORD: ${ZTIMER_REDIS_PASSWORD:-ztimer-dev-redis}
+      ZTIMER_ETCD_ADDR: etcd:2379
+      WATCHTOWER_URL: ${WATCHTOWER_URL:-}
+      WATCHTOWER_LEVEL: ${WATCHTOWER_LEVEL:-OFF}
+    volumes:
+      - ./configs/config.yaml:/app/configs/config.yaml:ro
+    ports:
+      - "127.0.0.1:${ZTIMER_HTTP_PORT:-19001}:9001"
+      - "127.0.0.1:${ZTIMER_GRPC_PORT:-9002}:9002"
+
+volumes:
+  mysql-data:
+  redis-data:
+  etcd-data:
