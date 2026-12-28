@@ -2,19 +2,25 @@ package task
 
 import (
 	"context"
+
 	"github.com/BitofferHub/ztimer/internal/conf"
 	"github.com/BitofferHub/ztimer/internal/service"
 	"github.com/google/wire"
 )
 
-// ProviderSet is service providers.
 var ProviderSet = wire.NewSet(NewTaskServer)
 
 type TaskServer struct {
-	// 需要什么service, 就修改成自己的service
-	service   *service.ZTimerService
 	scheduler *TaskScheduler
-	confData  *conf.Data
+}
+
+func NewTaskServer(c *conf.Server, s *service.ZTimerService) *TaskServer {
+	// 与 server.task.tasks 的原有顺序一致，先调度，再迁移。
+	jobs := []Job{
+		func() { s.ScheduleTask(context.Background()) },
+		func() { s.MigratorTimer(context.Background()) },
+	}
+	return &TaskServer{scheduler: NewScheduler(NewTasks(c.GetTask(), jobs))}
 }
 
 func (t *TaskServer) Stop(ctx context.Context) error {
@@ -22,40 +28,16 @@ func (t *TaskServer) Stop(ctx context.Context) error {
 	return nil
 }
 
-// 添加Job方法
-func (t *TaskServer) NewJobs() []Job {
-	return []Job{t.job1, t.job2}
-}
-
-// 注入对应service
-func NewTaskServer(conf *conf.Server, s *service.ZTimerService) *TaskServer {
-	t := &TaskServer{
-		service: s,
-	}
-	t.scheduler = NewScheduler(NewTasks(conf.GetTask(), t.NewJobs()))
-	return t
-}
-
 func NewTasks(c *conf.Server_TASK, jobs []Job) []*Task {
-	var tasks []*Task
+	tasks := make([]*Task, 0, len(jobs))
 	for i, job := range jobs {
+		cfg := c.Tasks[i]
 		tasks = append(tasks, &Task{
-			Name:     c.Tasks[i].Name,
-			Type:     c.Tasks[i].Type,
-			Schedule: c.Tasks[i].Schedule,
+			Name:     cfg.Name,
+			Type:     cfg.Type,
+			Schedule: cfg.Schedule,
 			Handler:  job,
 		})
 	}
-
 	return tasks
-}
-
-// 添加Job方法
-
-func (t *TaskServer) job1() {
-	t.service.ScheduleTask(context.Background())
-}
-
-func (t *TaskServer) job2() {
-	t.service.MigratorTimer(context.Background())
 }

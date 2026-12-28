@@ -3,17 +3,15 @@ package main
 import (
 	"context"
 	"flag"
+	"os"
+
 	"github.com/BitofferHub/pkg/middlewares/discovery"
 	"github.com/BitofferHub/pkg/middlewares/log"
 	"github.com/BitofferHub/ztimer/internal/conf"
 	"github.com/BitofferHub/ztimer/internal/task"
 	"github.com/go-kratos/kratos/v2"
-	"github.com/go-kratos/kratos/v2/config"
-	"github.com/go-kratos/kratos/v2/config/env"
-	"github.com/go-kratos/kratos/v2/config/file"
 	"github.com/go-kratos/kratos/v2/transport/grpc"
 	"github.com/go-kratos/kratos/v2/transport/http"
-	"os"
 	wt "watchtower.local/sdk/log"
 
 	_ "go.uber.org/automaxprocs"
@@ -32,8 +30,7 @@ var (
 )
 
 func init() {
-	flag.StringVar(&flagconf, "conf", "./configs", "config path, eg: -conf config.yaml")
-
+	flag.StringVar(&flagconf, "conf", "./configs", "config file or directory")
 }
 
 func newApp(gs *grpc.Server, hs *http.Server, ts *task.TaskServer) *kratos.App {
@@ -59,24 +56,14 @@ func main() {
 	defer wt.Init("ZTimer", "ztimer")()
 	wt.FromContext(context.Background()).Infof("服务进程启动")
 	flag.Parse()
-	c := config.New(
-		config.WithSource(
-			file.NewSource(flagconf),
-			env.NewSource("ZTIMER_"),
-		),
-	)
+	c := conf.New(flagconf)
 	defer c.Close()
-
-	if err := c.Load(); err != nil {
+	bc, err := conf.Load(c)
+	if err != nil {
 		panic(err)
 	}
 
-	var bc conf.Bootstrap
-	if err := c.Scan(&bc); err != nil {
-		panic(err)
-	}
-
-	InitSource(&bc)
+	initSource(bc)
 	app, cleanup, err := wireApp(bc.GetServer(), bc.GetData())
 	if err != nil {
 		panic(err)
@@ -89,8 +76,7 @@ func main() {
 	}
 }
 
-// 进行一些初始化操作
-func InitSource(c *conf.Bootstrap) {
+func initSource(c *conf.Bootstrap) {
 	l := c.GetLog()
 	// 初始化日志
 	log.Init(log.WithLogLevel(l.GetLevel()),
@@ -99,6 +85,6 @@ func InitSource(c *conf.Bootstrap) {
 		log.WithMaxBackups(l.GetMaxBackups()),
 		log.WithLogPath(l.GetLogPath()),
 		log.WithConsole(l.GetConsole()))
-	// // 注册服务
+	// 注册服务
 	discovery.NewRegistrar(c.GetMicro().GetLb().GetAddr())
 }

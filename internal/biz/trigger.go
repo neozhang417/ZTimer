@@ -3,34 +3,35 @@ package biz
 import (
 	"context"
 	"fmt"
-	"github.com/BitofferHub/pkg/middlewares/log"
-	"github.com/BitofferHub/ztimer/internal/conf"
-	"github.com/BitofferHub/ztimer/internal/constant"
-	"github.com/BitofferHub/ztimer/internal/utils"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/BitofferHub/pkg/middlewares/log"
+	"github.com/BitofferHub/ztimer/internal/conf"
+	"github.com/BitofferHub/ztimer/internal/constant"
+	"github.com/BitofferHub/ztimer/internal/utils"
 )
 
 type TriggerUseCase struct {
-	confData  *conf.Data
-	timerRepo TimerRepo
-	taskRepo  TimerTaskRepo
-	taskCache TaskCache
-	tm        Transaction
-	pool      WorkerPool
-	executor  *ExecutorUseCase
+	gap        time.Duration
+	bucketsNum int64
+	taskRepo   TimerTaskRepo
+	taskCache  TaskCache
+	pool       WorkerPool
+	executor   *ExecutorUseCase
 }
 
-func NewTriggerUseCase(confData *conf.Data, timerRepo TimerRepo, taskRepo TimerTaskRepo, taskCache TaskCache, executorUseCase *ExecutorUseCase) *TriggerUseCase {
+func NewTriggerUseCase(data *conf.Data, taskRepo TimerTaskRepo, taskCache TaskCache, executor *ExecutorUseCase) *TriggerUseCase {
+	cfg := data.GetTrigger()
 	return &TriggerUseCase{
-		confData:  confData,
-		timerRepo: timerRepo,
-		taskRepo:  taskRepo,
-		taskCache: taskCache,
-		pool:      NewGoWorkerPool(int(confData.Trigger.WorkersNum)),
-		executor:  executorUseCase,
+		gap:        time.Duration(cfg.ZrangeGapSeconds) * time.Second,
+		bucketsNum: data.GetScheduler().BucketsNum,
+		taskRepo:   taskRepo,
+		taskCache:  taskCache,
+		pool:       NewGoWorkerPool(int(cfg.WorkersNum), data.GetWorkerIdleTimeout().AsDuration()),
+		executor:   executor,
 	}
 }
 
@@ -42,10 +43,10 @@ func (w *TriggerUseCase) Work(ctx context.Context, minuteBucketKey string, ack f
 		return err
 	}
 
-	ticker := time.NewTicker(time.Duration(w.confData.Trigger.ZrangeGapSeconds) * time.Second)
+	ticker := time.NewTicker(w.gap)
 	defer ticker.Stop()
 
-	notifier := NewSafeChan(int(time.Minute / (time.Duration(w.confData.Trigger.ZrangeGapSeconds) * time.Second)))
+	notifier := NewSafeChan(int(time.Minute / w.gap))
 	defer notifier.Close()
 
 	endTime := startTime.Add(time.Minute)
@@ -61,12 +62,12 @@ func (w *TriggerUseCase) Work(ctx context.Context, minuteBucketKey string, ack f
 		wg.Add(1)
 		go func(startTime time.Time) {
 			defer wg.Done()
-			if err := w.handleBatch(ctx, minuteBucketKey, startTime, startTime.Add(time.Duration(w.confData.Trigger.ZrangeGapSeconds)*time.Second)); err != nil {
+			if err := w.handleBatch(ctx, minuteBucketKey, startTime, startTime.Add(w.gap)); err != nil {
 				notifier.Put(err)
 			}
 		}(startTime)
 
-		if startTime = startTime.Add(time.Duration(w.confData.Trigger.ZrangeGapSeconds) * time.Second); startTime.Equal(endTime) || startTime.After(endTime) {
+		if startTime = startTime.Add(w.gap); startTime.Equal(endTime) || startTime.After(endTime) {
 			break
 		}
 	}
@@ -92,11 +93,6 @@ func (w *TriggerUseCase) handleBatch(ctx context.Context, key string, start, end
 	tasks, err := w.getTasksByTime(ctx, key, bucket, start, end)
 	if err != nil || len(tasks) == 0 {
 		return err
-	}
-
-	timerIDs := make([]int64, 0, len(tasks))
-	for _, task := range tasks {
-		timerIDs = append(timerIDs, task.TimerID)
 	}
 
 	for _, task := range tasks {
@@ -125,10 +121,9 @@ func (w *TriggerUseCase) getTasksByTime(ctx context.Context, key string, bucket 
 		return nil, err
 	}
 
-	maxBucket := w.confData.Scheduler.BucketsNum
 	var validTask []*TimerTask
 	for _, task := range tasks {
-		if uint(task.TimerID)%uint(maxBucket) != uint(bucket) {
+		if uint(task.TimerID)%uint(w.bucketsNum) != uint(bucket) {
 			continue
 		}
 		validTask = append(validTask, task)

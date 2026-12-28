@@ -15,15 +15,7 @@ import (
 	"github.com/google/wire"
 )
 
-// wireApp
-//
-//	@Author <a href="https://bitoffer.cn">狂飙训练营</a>
-//	@Description: wireApp init kratos application.
-//	@param *conf.Server
-//	@param *conf.Data
-//	@return *kratos.App
-//	@return func()
-//	@return error
+// wireApp 组装服务依赖，使用 make generate 重新生成实现。
 func wireApp(*conf.Server, *conf.Data) (*kratos.App, func(), error) {
 	panic(wire.Build(
 		server.ProviderSet,

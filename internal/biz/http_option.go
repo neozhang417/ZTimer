@@ -22,13 +22,3 @@ func WithReadLimitBytes(limit int64) Option {
 		j.readLimitBytes = limit
 	}
 }
-
-func repair(j *JSONClient) {
-	if j.readLimitBytes <= 0 {
-		WithReadLimitBytes(defaultReadLimitBytes)(j)
-	}
-
-	if j.timeoutDuration <= 0 {
-		WithTimeout(defaultTimeoutDuration)(j)
-	}
-}

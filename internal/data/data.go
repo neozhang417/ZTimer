@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+
 	"github.com/BitofferHub/pkg/middlewares/cache"
 	"github.com/BitofferHub/pkg/middlewares/gormcli"
 	"github.com/BitofferHub/ztimer/internal/biz"
@@ -12,7 +13,11 @@ import (
 )
 
 // ProviderSet is data providers.
-var ProviderSet = wire.NewSet(NewData, NewZTimerRepo, NewDatabase, NewCache, NewTransaction, biz.NewHttpClient)
+var ProviderSet = wire.NewSet(
+	NewDatabase, NewCache, NewData, NewTransaction,
+	NewZTimerRepo, NewTimerTaskRepo, NewTaskCache,
+	wire.Bind(new(biz.TaskCache), new(*TaskCache)),
+)
 
 type contextTxKey struct{}
 
@@ -41,8 +46,7 @@ type Data struct {
 }
 
 func NewData(db *gorm.DB, cache *cache.Client) *Data {
-	dt := &Data{db: db, cache: cache}
-	return dt
+	return &Data{db: db, cache: cache}
 }
 
 func NewDatabase(conf *conf.Data) *gorm.DB {

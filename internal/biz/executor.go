@@ -4,25 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
+
 	"github.com/BitofferHub/pkg/middlewares/log"
 	v1 "github.com/BitofferHub/ztimer/api/ztimer/v1"
-	"github.com/BitofferHub/ztimer/internal/conf"
 	"github.com/BitofferHub/ztimer/internal/constant"
 	"github.com/BitofferHub/ztimer/internal/utils"
-	"time"
 	wt "watchtower.local/sdk/log"
 )
 
 type ExecutorUseCase struct {
-	confData   *conf.Data
 	httpClient *JSONClient
 	timerRepo  TimerRepo
 	taskRepo   TimerTaskRepo
 }
 
-func NewExecutorUseCase(confData *conf.Data, timerRepo TimerRepo, taskRepo TimerTaskRepo, taskCache TaskCache, httpClient *JSONClient) *ExecutorUseCase {
+func NewExecutorUseCase(timerRepo TimerRepo, taskRepo TimerTaskRepo, httpClient *JSONClient) *ExecutorUseCase {
 	return &ExecutorUseCase{
-		confData:   confData,
 		timerRepo:  timerRepo,
 		taskRepo:   taskRepo,
 		httpClient: httpClient,
@@ -63,7 +61,7 @@ func (w *ExecutorUseCase) executeAndPostProcess(ctx context.Context, timerID int
 	execTime := time.Now()
 	wt.Metric(ctx, "任务调度延迟", float64(execTime.UnixMilli()-unix))
 	resp, err := w.execute(ctx, timer)
-	return w.postProcess(ctx, resp, err, timer.App, uint(timerID), unix, execTime)
+	return w.postProcess(ctx, resp, err, uint(timerID), unix, execTime)
 }
 
 func (w *ExecutorUseCase) execute(ctx context.Context, timer *Timer) (map[string]interface{}, error) {
@@ -86,7 +84,7 @@ func (w *ExecutorUseCase) execute(ctx context.Context, timer *Timer) (map[string
 	return resp, err
 }
 
-func (w *ExecutorUseCase) postProcess(ctx context.Context, resp map[string]interface{}, execErr error, app string, timerID uint, unix int64, execTime time.Time) error {
+func (w *ExecutorUseCase) postProcess(ctx context.Context, resp map[string]interface{}, execErr error, timerID uint, unix int64, execTime time.Time) error {
 
 	task, err := w.taskRepo.GetTasksByTimerIdAndRunTimer(ctx, int64(timerID), unix)
 	if err != nil {

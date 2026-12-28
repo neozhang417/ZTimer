@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// 单次读取限制 4M
 const (
 	defaultReadLimitBytes                = 4 * 1024 * 1024
 	defaultTimeoutDuration time.Duration = 5 * time.Second
@@ -23,12 +22,13 @@ type JSONClient struct {
 }
 
 func NewHttpClient(opts ...Option) *JSONClient {
-	j := JSONClient{}
+	j := JSONClient{
+		timeoutDuration: defaultTimeoutDuration,
+		readLimitBytes:  defaultReadLimitBytes,
+	}
 	for _, opt := range opts {
 		opt(&j)
 	}
-
-	repair(&j)
 	return &j
 }
 

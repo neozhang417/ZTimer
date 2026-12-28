@@ -1,57 +1,64 @@
+# ${KEY:默认值} 可用 ZTIMER_KEY 覆盖。Duration 使用秒，如 0.5s。
 server:
   http:
     addr: ${HTTP_ADDR:0.0.0.0:9001}
-    timeout: 1s
+    timeout: ${HTTP_TIMEOUT:1s}
   grpc:
     addr: ${GRPC_ADDR:0.0.0.0:9002}
-    timeout: 1s
+    timeout: ${GRPC_TIMEOUT:1s}
   task:
     tasks:
       - name: "定时运行scheduler"
         type: "once"
       - name: "定时触发migrator"
         type: "cron"
-        schedule: "@every 30m"
+        schedule: "${MIGRATOR_SCHEDULE:@every 30m}"
 
 data:
   database:
     addr: ${MYSQL_ADDR:127.0.0.1:3306}
     user: ${MYSQL_USER:root}
     password: "${MYSQL_PASSWORD}"
-    database: bitstorm-svr-go
-    max_idle_conn : 10
-    max_open_conn: 20
-    max_idle_time: 30
-    slow_threshold_millisecond: 100 # SQL执行超过100ms，就算慢sql
+    database: ${MYSQL_DATABASE:bitstorm-svr-go}
+    max_idle_conn: ${MYSQL_MAX_IDLE_CONN:10}
+    max_open_conn: ${MYSQL_MAX_OPEN_CONN:20}
+    max_idle_time: ${MYSQL_MAX_IDLE_TIME:30}
+    slow_threshold_millisecond: ${MYSQL_SLOW_THRESHOLD_MS:100}
 
   redis:
     addr: ${REDIS_ADDR:127.0.0.1:6379}
     password: "${REDIS_PASSWORD}"
-    db: 0
-    pool_size: 20
-    read_timeout: 120s
-    write_timeout: 120s
+    db: ${REDIS_DB:0}
+    pool_size: ${REDIS_POOL_SIZE:20}
+    task_retention: ${TASK_RETENTION:86400s} # 从任务计划执行时间起算
 
+  callback:
+    timeout: ${CALLBACK_TIMEOUT:5s}
+    read_limit_bytes: ${CALLBACK_READ_LIMIT_BYTES:4194304} # 4 MiB
+
+  enable_lock_seconds: ${ENABLE_LOCK_SECONDS:3}
+  worker_idle_timeout: ${WORKER_IDLE_TIMEOUT:60s} # 调度、触发两个协程池共用
   scheduler:
-    workersNum: 100
-    bucketsNum: 5
-    tryLockSeconds: 70
-    tryLockGapMilliSeconds: 1000
-    successExpireSeconds: 130
+    workersNum: ${SCHEDULER_WORKERS:100}
+    bucketsNum: ${SCHEDULER_BUCKETS:5}
+    tryLockSeconds: ${SCHEDULER_LOCK_SECONDS:70}
+    tryLockGapMilliSeconds: ${SCHEDULER_LOCK_GAP_MS:1000}
+    successExpireSeconds: ${SCHEDULER_SUCCESS_EXPIRE_SECONDS:130}
   trigger:
-    zrangeGapSeconds: 1
-    workersNum: 10000
+    zrangeGapSeconds: ${TRIGGER_ZRANGE_GAP_SECONDS:1}
+    workersNum: ${TRIGGER_WORKERS:10000}
   migrator:
-    workersNum: 1000 #单节点并行协程数
-    migrateStepMinutes: 30 #每次迁移数据的时间范围step，单位：min
+    workersNum: 1000 # 保留旧配置，当前批量迁移按顺序执行
+    migrateStepMinutes: ${MIGRATOR_STEP_MINUTES:30}
+    batchInterval: ${MIGRATOR_BATCH_INTERVAL:5s} # 批量迁移时每个定时器处理后的等待时间
 
 log:
   level: info
-  log_path: ./log
-  max_size: 100 # 日志保留大小，以 M 为单位
-  max_backups: 3 # 保留文件个数
-  console: true # false为不打印到终端
-  filename: ztimer.log
+  log_path: ${LOG_PATH:./log}
+  max_size: ${LOG_MAX_SIZE:100} # MiB
+  max_backups: ${LOG_MAX_BACKUPS:3}
+  console: true
+  filename: ${LOG_FILENAME:ztimer.log}
 
 micro:
   lb:

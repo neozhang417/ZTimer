@@ -3,16 +3,14 @@ package biz
 import (
 	"context"
 	"fmt"
+	"time"
+
 	"github.com/BitofferHub/pkg/middlewares/lock"
 	"github.com/BitofferHub/pkg/middlewares/log"
 	"github.com/BitofferHub/ztimer/internal/conf"
 	"github.com/BitofferHub/ztimer/internal/constant"
 	"github.com/BitofferHub/ztimer/internal/utils"
-	context2 "golang.org/x/net/context"
-	"time"
 )
-
-const defaultEnableGapSeconds = 3
 
 // 表定义也需要放在biz层, 还是为了解耦biz与data层
 type Timer struct {
@@ -54,16 +52,19 @@ type TimerRepo interface {
 }
 
 type ZTimerUseCase struct {
-	confData  *conf.Data
-	timerRepo TimerRepo
-	taskRepo  TimerTaskRepo
-	taskCache TaskCache
-	tm        Transaction
-	muc       *MigratorUseCase
+	timerRepo         TimerRepo
+	tm                Transaction
+	migrator          *MigratorUseCase
+	enableLockSeconds int64
 }
 
-func NewZTimerUseCase(confData *conf.Data, timerRepo TimerRepo, taskRepo TimerTaskRepo, taskCache TaskCache, tm Transaction, muc *MigratorUseCase) *ZTimerUseCase {
-	return &ZTimerUseCase{confData: confData, timerRepo: timerRepo, taskRepo: taskRepo, taskCache: taskCache, tm: tm, muc: muc}
+func NewZTimerUseCase(data *conf.Data, timerRepo TimerRepo, tm Transaction, migrator *MigratorUseCase) *ZTimerUseCase {
+	return &ZTimerUseCase{
+		timerRepo:         timerRepo,
+		tm:                tm,
+		migrator:          migrator,
+		enableLockSeconds: data.GetEnableLockSeconds(),
+	}
 }
 
 func (uc *ZTimerUseCase) CreateTimer(ctx context.Context, g *Timer) (*Timer, error) {
@@ -73,9 +74,9 @@ func (uc *ZTimerUseCase) CreateTimer(ctx context.Context, g *Timer) (*Timer, err
 func (uc *ZTimerUseCase) EnableTimer(ctx context.Context, app string, timerId int64) error {
 	// 限制激活和去激活频次
 	locker := lock.NewRedisLock(utils.GetEnableLockKey(app),
-		lock.WithExpireSeconds(defaultEnableGapSeconds),
+		lock.WithExpireSeconds(uc.enableLockSeconds),
 		lock.WithWatchDogMode())
-	defer func(locker *lock.RedisLock, ctx context2.Context) {
+	defer func(locker *lock.RedisLock, ctx context.Context) {
 		err := locker.Unlock(ctx)
 		if err != nil {
 			log.ErrorContextf(ctx, "EnableTimer 自动解锁失败", err.Error())
@@ -111,7 +112,7 @@ func (uc *ZTimerUseCase) EnableTimer(ctx context.Context, app string, timerId in
 		}
 
 		// 迁移数据
-		if err := uc.muc.MigratorTimer(ctx, timer); err != nil {
+		if err := uc.migrator.MigratorTimer(ctx, timer); err != nil {
 			log.ErrorContextf(ctx, "迁移timer失败: %v", err)
 			return err
 		}

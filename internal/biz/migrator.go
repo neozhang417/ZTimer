@@ -3,15 +3,16 @@ package biz
 import (
 	"context"
 	"fmt"
+	"time"
+
 	"github.com/BitofferHub/pkg/middlewares/log"
 	"github.com/BitofferHub/ztimer/internal/conf"
 	"github.com/BitofferHub/ztimer/internal/constant"
 	"github.com/BitofferHub/ztimer/internal/utils"
-	"time"
 )
 
 type MigratorUseCase struct {
-	confData  *conf.Data
+	config    *conf.Migrator
 	timerRepo TimerRepo
 	taskRepo  TimerTaskRepo
 	taskCache TaskCache
@@ -19,7 +20,7 @@ type MigratorUseCase struct {
 
 func NewMigratorUseCase(confData *conf.Data, timerRepo TimerRepo, taskRepo TimerTaskRepo, taskCache TaskCache) *MigratorUseCase {
 	return &MigratorUseCase{
-		confData:  confData,
+		config:    confData.GetMigrator(),
 		timerRepo: timerRepo,
 		taskRepo:  taskRepo,
 		taskCache: taskCache,
@@ -37,7 +38,7 @@ func (uc *MigratorUseCase) BatchMigratorTimer(ctx context.Context) error {
 		if err != nil {
 			log.ErrorContextf(ctx, "批量迁移，迁移单个Timer失败，timerId:%s", timer.TimerId)
 		}
-		time.Sleep(5 * time.Second)
+		time.Sleep(uc.config.BatchInterval.AsDuration())
 	}
 	return nil
 }
@@ -50,7 +51,7 @@ func (uc *MigratorUseCase) MigratorTimer(ctx context.Context, timer *Timer) erro
 
 	// 3.取得批量的执行时机
 	start := time.Now()
-	end := start.Add(2 * time.Duration(uc.confData.GetMigrator().MigrateStepMinutes) * time.Minute)
+	end := start.Add(2 * time.Duration(uc.config.MigrateStepMinutes) * time.Minute)
 	executeTimes, err := utils.NextsBefore(timer.Cron, end)
 	if err != nil {
 		log.ErrorContextf(ctx, "get executeTimes failed, err: %v", err)

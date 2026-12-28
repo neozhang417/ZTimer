@@ -2,38 +2,32 @@ package biz
 
 import (
 	"context"
+	"time"
+
 	"github.com/BitofferHub/pkg/middlewares/lock"
 	"github.com/BitofferHub/pkg/middlewares/log"
 	"github.com/BitofferHub/ztimer/internal/conf"
 	"github.com/BitofferHub/ztimer/internal/utils"
-	"time"
 	wt "watchtower.local/sdk/log"
 )
 
 type SchedulerUseCase struct {
-	confData  *conf.Data
-	timerRepo TimerRepo
-	taskRepo  TimerTaskRepo
-	taskCache TaskCache
-	tm        Transaction
-	pool      WorkerPool
-	trigger   *TriggerUseCase
+	config  *conf.Scheduler
+	pool    WorkerPool
+	trigger *TriggerUseCase
 }
 
-func NewSchedulerUseCase(confData *conf.Data, timerRepo TimerRepo, taskRepo TimerTaskRepo, taskCache TaskCache, trigger *TriggerUseCase) *SchedulerUseCase {
+func NewSchedulerUseCase(data *conf.Data, trigger *TriggerUseCase) *SchedulerUseCase {
+	cfg := data.GetScheduler()
 	return &SchedulerUseCase{
-		confData:  confData,
-		timerRepo: timerRepo,
-		taskRepo:  taskRepo,
-		taskCache: taskCache,
-		pool:      NewGoWorkerPool(int(confData.Scheduler.WorkersNum)),
-		trigger:   trigger,
+		config:  cfg,
+		pool:    NewGoWorkerPool(int(cfg.WorkersNum), data.GetWorkerIdleTimeout().AsDuration()),
+		trigger: trigger,
 	}
 }
 
 func (w *SchedulerUseCase) Work(ctx context.Context) error {
-
-	ticker := time.NewTicker(time.Duration(w.confData.Scheduler.TryLockGapMilliSeconds) * time.Millisecond)
+	ticker := time.NewTicker(time.Duration(w.config.TryLockGapMilliSeconds) * time.Millisecond)
 	defer ticker.Stop()
 
 	for range ticker.C {
@@ -50,14 +44,9 @@ func (w *SchedulerUseCase) Work(ctx context.Context) error {
 }
 
 func (w *SchedulerUseCase) handleSlices(ctx context.Context) {
-	for i := 0; i < w.getValidBucket(ctx); i++ {
+	for i := 0; i < int(w.config.BucketsNum); i++ {
 		w.handleSlice(ctx, i)
 	}
-}
-
-// 禁用动态分桶能力
-func (w *SchedulerUseCase) getValidBucket(ctx context.Context) int {
-	return int(w.confData.Scheduler.BucketsNum)
 }
 
 func (w *SchedulerUseCase) handleSlice(ctx context.Context, bucketID int) {
@@ -83,9 +72,9 @@ func (w *SchedulerUseCase) handleSlice(ctx context.Context, bucketID int) {
 }
 
 func (w *SchedulerUseCase) asyncHandleSlice(ctx context.Context, t time.Time, bucketID int) {
-	// 限制激活和去激活频次
-	locker := lock.NewRedisLock(utils.GetTimeBucketLockKey(t, bucketID),
-		lock.WithExpireSeconds(w.confData.Scheduler.TryLockSeconds))
+	lockKey := utils.GetTimeBucketLockKey(t, bucketID)
+	locker := lock.NewRedisLock(lockKey,
+		lock.WithExpireSeconds(w.config.TryLockSeconds))
 	err := locker.Lock(ctx)
 	if err != nil {
 		//log.InfoContextf(ctx, "asyncHandleSlice 获取分布式锁失败: %v", err.Error())
@@ -93,15 +82,16 @@ func (w *SchedulerUseCase) asyncHandleSlice(ctx context.Context, t time.Time, bu
 		return
 	}
 
-	log.InfoContextf(ctx, "get scheduler lock success, key: %s", utils.GetTimeBucketLockKey(t, bucketID))
+	log.InfoContextf(ctx, "get scheduler lock success, key: %s", lockKey)
 
 	ack := func() {
-		if err := locker.DelayExpire(ctx, w.confData.Scheduler.SuccessExpireSeconds); err != nil {
-			log.ErrorContextf(ctx, "expire lock failed, lock key: %s, err: %v", utils.GetTimeBucketLockKey(t, bucketID), err)
+		if err := locker.DelayExpire(ctx, w.config.SuccessExpireSeconds); err != nil {
+			log.ErrorContextf(ctx, "expire lock failed, lock key: %s, err: %v", lockKey, err)
 		}
 	}
 
-	if err := w.trigger.Work(ctx, utils.GetSliceMsgKey(t, bucketID), ack); err != nil {
-		log.ErrorContextf(ctx, "trigger work failed, SliceMsgKey[%v] err: %v", utils.GetSliceMsgKey(t, bucketID), err)
+	sliceKey := utils.GetSliceMsgKey(t, bucketID)
+	if err := w.trigger.Work(ctx, sliceKey, ack); err != nil {
+		log.ErrorContextf(ctx, "trigger work failed, SliceMsgKey[%v] err: %v", sliceKey, err)
 	}
 }

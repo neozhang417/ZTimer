@@ -2,23 +2,27 @@ package data
 
 import (
 	"context"
-	"fmt"
-	"github.com/BitofferHub/ztimer/internal/biz"
-	"github.com/BitofferHub/ztimer/internal/conf"
-	"github.com/BitofferHub/ztimer/internal/constant"
-	"github.com/BitofferHub/ztimer/internal/utils"
-	"github.com/redis/go-redis/v9"
 	"strconv"
 	"time"
+
+	"github.com/BitofferHub/ztimer/internal/biz"
+	"github.com/BitofferHub/ztimer/internal/conf"
+	"github.com/BitofferHub/ztimer/internal/utils"
+	"github.com/redis/go-redis/v9"
 )
 
 type TaskCache struct {
-	confData *conf.Data
-	data     *Data
+	data       *Data
+	bucketsNum int64
+	retention  time.Duration
 }
 
-func NewTaskCache(confData *conf.Data, data *Data) *TaskCache {
-	return &TaskCache{confData: confData, data: data}
+func NewTaskCache(cfg *conf.Data, data *Data) *TaskCache {
+	return &TaskCache{
+		data:       data,
+		bucketsNum: cfg.GetScheduler().BucketsNum,
+		retention:  cfg.GetRedis().GetTaskRetention().AsDuration(),
+	}
 }
 
 func (t *TaskCache) BatchCreateTasks(ctx context.Context, tasks []*biz.TimerTask) error {
@@ -26,23 +30,19 @@ func (t *TaskCache) BatchCreateTasks(ctx context.Context, tasks []*biz.TimerTask
 		return nil
 	}
 
-	err := t.data.cache.Pipeline(ctx, func(pipe redis.Pipeliner) error {
-
+	return t.data.cache.Pipeline(ctx, func(pipe redis.Pipeliner) error {
 		for _, task := range tasks {
 			unix := task.RunTimer
 			tableName := t.GetTableName(task)
-			var members []redis.Z
 			member := redis.Z{Score: float64(unix), Member: utils.UnionTimerIDUnix(uint(task.TimerID), unix)}
-			members = append(members, member)
-			pipe.ZAdd(ctx, tableName, members...)
+			pipe.ZAdd(ctx, tableName, member)
 
-			// zset 一天后过期
-			aliveDuration := time.Until(time.UnixMilli(task.RunTimer).Add(24 * time.Hour))
+			// 按计划执行时间计算过期时间。
+			aliveDuration := time.Until(time.UnixMilli(unix).Add(t.retention))
 			pipe.Expire(ctx, tableName, aliveDuration)
 		}
 		return nil
 	})
-	return err
 }
 
 func (t *TaskCache) GetTasksByTime(ctx context.Context, table string, start, end int64) ([]*biz.TimerTask, error) {
@@ -64,6 +64,6 @@ func (t *TaskCache) GetTasksByTime(ctx context.Context, table string, start, end
 }
 
 func (t *TaskCache) GetTableName(task *biz.TimerTask) string {
-	maxBucket := t.confData.Scheduler.BucketsNum
-	return fmt.Sprintf("%s_%d", time.UnixMilli(task.RunTimer).Format(constant.MinuteFormat), int64(task.TimerID)%int64(maxBucket))
+	bucketID := int(task.TimerID % t.bucketsNum)
+	return utils.GetSliceMsgKey(time.UnixMilli(task.RunTimer), bucketID)
 }

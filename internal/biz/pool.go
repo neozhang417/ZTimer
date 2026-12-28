@@ -1,8 +1,9 @@
 package biz
 
 import (
-	"github.com/panjf2000/ants/v2"
 	"time"
+
+	"github.com/panjf2000/ants/v2"
 )
 
 // WorkerPool 协程工作池.
@@ -20,10 +21,10 @@ func (g *GoWorkerPool) Submit(f func()) error {
 	return g.pool.Submit(f)
 }
 
-func NewGoWorkerPool(size int) *GoWorkerPool {
+func NewGoWorkerPool(size int, idleTimeout time.Duration) *GoWorkerPool {
 	pool, err := ants.NewPool(
 		size,
-		ants.WithExpiryDuration(time.Minute),
+		ants.WithExpiryDuration(idleTimeout),
 	)
 	if err != nil {
 		panic(err)

@@ -2,13 +2,29 @@ package biz
 
 import (
 	"context"
+
+	"github.com/BitofferHub/ztimer/internal/conf"
 	"github.com/google/wire"
 )
 
-// 注入UseCase的地方
-var ProviderSet = wire.NewSet(NewZTimerUseCase, NewSchedulerUseCase, NewTriggerUseCase, NewMigratorUseCase)
+var ProviderSet = wire.NewSet(
+	NewZTimerUseCase,
+	NewMigratorUseCase,
+	NewSchedulerUseCase,
+	NewTriggerUseCase,
+	NewExecutorUseCase,
+	NewCallbackClient,
+)
 
-// 解耦biz与data层，biz层只调用接口的方法
+func NewCallbackClient(data *conf.Data) *JSONClient {
+	callback := data.GetCallback()
+	return NewHttpClient(
+		WithTimeout(callback.GetTimeout().AsDuration()),
+		WithReadLimitBytes(callback.GetReadLimitBytes()),
+	)
+}
+
+// Transaction 在同一个事务上下文中执行数据库操作。
 type Transaction interface {
 	InTx(context.Context, func(ctx context.Context) error) error
 }
